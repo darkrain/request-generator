@@ -168,6 +168,7 @@ func (localizer textLocalizer) localizeListPage(page *ListPage) {
 		for i := range page.Summary.Items {
 			localizer.localizeTextField(&page.Summary.Items[i].Label, page.Summary.Items[i].LabelKey)
 			page.Summary.Items[i].LabelKey = ""
+			localizer.localizeRendererAction(page.Summary.Items[i].Action)
 		}
 		if page.Summary.Trend != nil {
 			trend := page.Summary.Trend
