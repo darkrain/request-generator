@@ -1395,6 +1395,9 @@ type SummaryItem struct {
 	DirectionField string `json:"direction_field,omitempty"`
 	Icon           string `json:"icon,omitempty"`
 	Tone           string `json:"tone,omitempty"`
+	// Action opens the records represented by this metric. It uses the same
+	// binding, authorization and execution path as every other page action.
+	Action         *Action `json:"action,omitempty"`
 }
 
 // SummaryTrend binds already prepared series to the same record loaded by
@@ -1492,6 +1495,11 @@ func (summary *Summary) Validate() error {
 		if item.ValueField == "" {
 			return fmt.Errorf("renderer.Summary: item %q value field is required", item.ID)
 		}
+		if item.Action != nil {
+			if err := item.Action.Validate(); err != nil {
+				return fmt.Errorf("renderer.Summary: item %q action: %w", item.ID, err)
+			}
+		}
 	}
 	if summary.Trend != nil {
 		if len(summary.Trend.Series) == 0 {
@@ -1568,6 +1576,9 @@ const (
 )
 
 type CardSchema struct {
+	// TableColumns selects and orders ordinary table cells. Card bindings
+	// retain their meaning; omitted columns keep the existing table layout.
+	TableColumns     []string         `json:"table_columns,omitempty"`
 	Type             string           `json:"type,omitempty"`
 	Variant          CardVariant      `json:"variant,omitempty"`
 	Size             SizeToken        `json:"size,omitempty"`
@@ -1625,6 +1636,16 @@ type CardSegments struct {
 func (schema *CardSchema) Validate() error {
 	if schema == nil {
 		return nil
+	}
+	seenColumns := map[string]bool{}
+	for _, field := range schema.TableColumns {
+		if field == "" || strings.TrimSpace(field) != field {
+			return fmt.Errorf("renderer.CardSchema: table column field is required without surrounding whitespace")
+		}
+		if seenColumns[field] {
+			return fmt.Errorf("renderer.CardSchema: duplicate table column %q", field)
+		}
+		seenColumns[field] = true
 	}
 	switch schema.ActionLayout {
 	case "", CardActionLayoutInline, CardActionLayoutEdgeFill, CardActionLayoutMenu:

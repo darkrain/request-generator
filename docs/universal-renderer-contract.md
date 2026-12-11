@@ -2498,6 +2498,15 @@ server-side filter query. `count_field` ссылается на поле record,
 `filters`: `summary.items` только связывает локализованную подпись с полем
 данных summary resource и не создаёт query parameter.
 
+An item may declare an optional `action` using the standard `Action` contract.
+The metric is then a keyboard accessible control; static metrics remain text.
+The renderer executes it through its usual action dispatcher, with the summary
+record as the binding context. The producer owns destinations, permissions and
+localized labels. Omitted `action` preserves existing behavior. The action is
+validated, localized and deep cloned together with the summary.
+
+Необязательное `summary.items[].action` использует стандартный контракт `Action`: плитка становится доступной с клавиатуры кнопкой и выполняет действие через общий обработчик с записью сводки в контексте. Подписи, адреса и права задаёт producer. Без `action` плитка остаётся текстом. Действие валидируется, локализуется и глубоко копируется вместе со сводкой.
+
 ```json
 {
   "summary": {
@@ -3956,3 +3965,22 @@ must be positive and the rectangle must fit the source image (rounding tolerance
 retains the consumer's existing presentation. These optional fields preserve
 backward compatibility. Localization and cloning retain independent copies of
 all coordinate values, including nested sets. Invalid coordinates are rejected.
+
+### Explicit table column order / Явный порядок столбцов
+
+`card_schema.table_columns` is an optional ordered array of existing field IDs,
+for example `["name", "amount", "created_at"]`. It selects ordinary table cells
+independently of title, subtitle and badge bindings. Statistics are not appended
+as extra columns in this mode. Existing localized `heads` provide the labels;
+card presentation is unchanged. An omitted array preserves the existing layout.
+Empty, whitespace-padded and duplicate IDs are rejected. Clones own the array;
+field IDs are not localized. Older renderers ignore this optional property;
+a renderer with support is required to honor the explicit order.
+
+`card_schema.table_columns` задаёт необязательный упорядоченный список ID
+существующих полей, например `["name", "amount", "created_at"]`. Обычные ячейки
+таблицы идут в этом порядке независимо от заголовка и подписей карточки; отдельные
+статистические столбцы не добавляются. Локализованные названия берутся из `heads`.
+Карточки не меняются. Без списка сохраняется прежняя компоновка. Пустые ID,
+внешние пробелы и дубли запрещены; при клонировании список копируется, ID полей
+не переводятся. Для соблюдения порядка нужен рендерер с поддержкой этого поля.

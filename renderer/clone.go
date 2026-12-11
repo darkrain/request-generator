@@ -298,6 +298,9 @@ func cloneSummary(v *Summary) *Summary {
 	}
 	cp := *v
 	cp.Items = cloneSlice(v.Items)
+	for i := range cp.Items {
+		cp.Items[i].Action = cloneAction(v.Items[i].Action)
+	}
 	cp.ShowOnline = clonePtr(v.ShowOnline)
 	cp.ShowAction = clonePtr(v.ShowAction)
 	cp.Resource = cloneResource(v.Resource)
@@ -335,6 +338,7 @@ func cloneCardSchema(v *CardSchema) *CardSchema {
 		return nil
 	}
 	cp := *v
+	cp.TableColumns = cloneSlice(v.TableColumns)
 	cp.LeadingAccent = cloneCardEdgeAccent(v.LeadingAccent)
 	cp.Segments = cloneCardSegments(v.Segments)
 	cp.Chips = clonePtr(v.Chips)
