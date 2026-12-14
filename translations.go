@@ -124,11 +124,11 @@ func sameTranslations(a, b map[string]string) bool {
 // Caller holds overridesMu. Readers retain an immutable response already in
 // flight; requests after publication see the replacement words immediately.
 func (g *Generator) invalidateTranslationResponse(lang locale.Lang) {
-	current, _ := g.translationResponses.Load().(map[locale.Lang][]byte)
+	current, _ := g.translationResponses.Load().(map[locale.Lang]translationSnapshot)
 	if _, ok := current[lang]; !ok {
 		return
 	}
-	next := make(map[locale.Lang][]byte, len(current))
+	next := make(map[locale.Lang]translationSnapshot, len(current))
 	for key, value := range current {
 		if key != lang {
 			next[key] = value
@@ -137,20 +137,25 @@ func (g *Generator) invalidateTranslationResponse(lang locale.Lang) {
 	g.translationResponses.Store(next)
 }
 
-func (g *Generator) translationResponse(lang locale.Lang) ([]byte, bool) {
-	current, _ := g.translationResponses.Load().(map[locale.Lang][]byte)
+type translationSnapshot struct {
+	body    []byte
+	version string
+}
+
+func (g *Generator) translationResponse(lang locale.Lang) (translationSnapshot, bool) {
+	current, _ := g.translationResponses.Load().(map[locale.Lang]translationSnapshot)
 	if value, ok := current[lang]; ok {
 		return value, true
 	}
 	g.overridesMu.Lock()
 	defer g.overridesMu.Unlock()
-	current, _ = g.translationResponses.Load().(map[locale.Lang][]byte)
+	current, _ = g.translationResponses.Load().(map[locale.Lang]translationSnapshot)
 	if value, ok := current[lang]; ok {
 		return value, true
 	}
 	words, ok := g.translations[lang]
 	if !ok {
-		return nil, false
+		return translationSnapshot{}, false
 	}
 	overrides, _ := g.translationOverrides.Load().(map[locale.Lang]map[string]string)
 	if len(overrides[lang]) > 0 {
@@ -166,13 +171,15 @@ func (g *Generator) translationResponse(lang locale.Lang) ([]byte, bool) {
 	// map[string]string always has a JSON representation, including invalid
 	// UTF-8 replacement. No request-specific data enters this dictionary.
 	encoded, _ := json.Marshal(words)
-	next := make(map[locale.Lang][]byte, len(current)+1)
+	sum := sha256.Sum256(encoded)
+	snapshot := translationSnapshot{body: encoded, version: hex.EncodeToString(sum[:16])}
+	next := make(map[locale.Lang]translationSnapshot, len(current)+1)
 	for key, value := range current {
 		next[key] = value
 	}
-	next[lang] = encoded
+	next[lang] = snapshot
 	g.translationResponses.Store(next)
-	return encoded, true
+	return snapshot, true
 }
 
 func (g *Generator) translationOverride(lang locale.Lang, key string) (string, bool) {
@@ -321,6 +328,8 @@ func (g *Generator) handleLangList() gin.HandlerFunc {
 
 // handleLangTranslations returns all translations for a given locale.
 // GET /api/lang/:key → {"users.label": "Users", ...}
+// The dictionary=version query returns its current content version; v requests
+// an immutable response when the requested version matches that content.
 func (g *Generator) handleLangTranslations() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		key := locale.Lang(c.Param("key"))
@@ -330,30 +339,35 @@ func (g *Generator) handleLangTranslations() gin.HandlerFunc {
 			return
 		}
 
-		encoded, ok := g.translationResponse(key)
+		snapshot, ok := g.translationResponse(key)
 		if !ok {
 			c.JSON(http.StatusNotFound, gin.H{"message": fmt.Sprintf("locale %q not found", string(key))})
 			return
 		}
-		// The dictionary is the same for every visitor and changes only when
-		// the files or an administrator's override change, so the browser
-		// keeps it and asks again with If-None-Match: an unchanged one comes
-		// back as 304 without its body (lang/ru is ~860 KB, loaded at every
-		// app start; load test 26.11, theGHub1/docs#233).
-		tag := translationTag(encoded)
+		if c.Query("dictionary") == "version" {
+			c.Header("Cache-Control", "private, no-store")
+			c.JSON(http.StatusOK, gin.H{"dictionary_version": snapshot.version})
+			return
+		}
+		cacheControl := "private, no-cache"
+		if version := c.Query("v"); version != "" {
+			// A second request can hit a pod with different words during a
+			// rollout or after an override. Serve those words without storing
+			// them under a URL that names the first pod's dictionary.
+			cacheControl = "private, no-store"
+			if version == snapshot.version {
+				cacheControl = "private, max-age=31536000, immutable"
+			}
+		}
+		tag := `"` + snapshot.version + `"`
 		c.Header("ETag", tag)
-		c.Header("Cache-Control", "private, no-cache")
+		c.Header("Cache-Control", cacheControl)
 		if etagMatches(c.GetHeader("If-None-Match"), tag) {
 			c.Status(http.StatusNotModified)
 			return
 		}
-		c.Data(http.StatusOK, "application/json; charset=utf-8", encoded)
+		c.Data(http.StatusOK, "application/json; charset=utf-8", snapshot.body)
 	}
-}
-
-func translationTag(encoded []byte) string {
-	sum := sha256.Sum256(encoded)
-	return `"` + hex.EncodeToString(sum[:16]) + `"`
 }
 
 // etagMatches reads an If-None-Match list; a weak tag (W/) from a proxy that
