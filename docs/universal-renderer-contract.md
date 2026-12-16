@@ -3984,3 +3984,13 @@ a renderer with support is required to honor the explicit order.
 Карточки не меняются. Без списка сохраняется прежняя компоновка. Пустые ID,
 внешние пробелы и дубли запрещены; при клонировании список копируется, ID полей
 не переводятся. Для соблюдения порядка нужен рендерер с поддержкой этого поля.
+
+### Media capture sequence
+
+A video capture with exactly one step can set `run` to group separate video
+fields in the same form. Each member provides the same `id` and `total`, its
+zero-based `index` and a formatted `label`. The producer supplies
+`done_title`, `done_text` and `finish_label` for the completion screen.
+The step supplies `title`, `start_label`, `prepare_text` and
+`recording_label`. The capture supplies `prepare_label`, `starting_label`
+and `next_step_label`. The producer localizes all visible labels.

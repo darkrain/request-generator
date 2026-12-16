@@ -6,6 +6,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMediaCaptureRun(t *testing.T) {
+	capture := validMediaCapture()
+	capture.Kind = MediaCaptureKindVideo
+	capture.StopLabel = "Stop"
+	capture.StartingLabel = "Opening camera"
+	capture.NextStepLabel = "Next"
+	capture.Steps = []MediaCaptureStep{{
+		Seconds: 5, Hint: "Look at the camera", Title: "Face",
+		StartLabel: "Start", RecordingLabel: "Recording",
+	}}
+	capture.Run = &MediaCaptureRun{ID: "videos", Total: 2, Index: 0,
+		Label: "Step 1 of 2", DoneTitle: "Done", DoneText: "Both videos recorded", FinishLabel: "Finish"}
+	require.NoError(t, capture.Validate())
+	clone := cloneMediaCapture(capture)
+	clone.Run.Index = 2
+	require.EqualError(t, clone.Validate(), "renderer.MediaCaptureConfig: invalid capture run")
+	require.NoError(t, capture.Validate())
+}
+
 func validMediaCapture() *MediaCaptureConfig {
 	return &MediaCaptureConfig{
 		Kind:        MediaCaptureKindPhoto,

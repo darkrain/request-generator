@@ -1397,7 +1397,7 @@ type SummaryItem struct {
 	Tone           string `json:"tone,omitempty"`
 	// Action opens the records represented by this metric. It uses the same
 	// binding, authorization and execution path as every other page action.
-	Action         *Action `json:"action,omitempty"`
+	Action *Action `json:"action,omitempty"`
 }
 
 // SummaryTrend binds already prepared series to the same record loaded by
@@ -1919,6 +1919,10 @@ type MediaCaptureConfig struct {
 	// outline and the hint change as the recording runs, and a field that takes
 	// a file draws the same steps as a moving picture beside its drop zone.
 	Steps []MediaCaptureStep `json:"steps,omitempty"`
+	// Run groups individual video fields into a single capture sequence.
+	Run           *MediaCaptureRun `json:"run,omitempty"`
+	PrepareLabel  string           `json:"prepare_label,omitempty"`
+	StartingLabel string           `json:"starting_label,omitempty"`
 	// StepLabel names the step counter, e.g. "Step". NextStepLabel introduces
 	// the step that comes next, shown shortly before it starts, e.g. "Next".
 	StepLabel     string `json:"step_label,omitempty"`
@@ -1947,6 +1951,18 @@ type MediaCaptureConfig struct {
 	RetryLabel      string `json:"retry_label,omitempty"`
 }
 
+// MediaCaptureRun describes this field's position in a group of video fields.
+// Index starts at zero. ID identifies the group within the form.
+type MediaCaptureRun struct {
+	ID          string `json:"id"`
+	Index       int    `json:"index"`
+	Total       int    `json:"total"`
+	Label       string `json:"label"`
+	DoneTitle   string `json:"done_title"`
+	DoneText    string `json:"done_text"`
+	FinishLabel string `json:"finish_label"`
+}
+
 // MediaCaptureStep is one thing a recording has to show, for so many seconds.
 type MediaCaptureStep struct {
 	Frame MediaCaptureFrame `json:"frame,omitempty"`
@@ -1963,7 +1979,11 @@ type MediaCaptureStep struct {
 	// Countdown is the count before the step is recorded, the time to take
 	// one's place; the recording stays paused through it. Zero counts
 	// nothing, except before the first step, which counts TimerSeconds.
-	Countdown int `json:"countdown,omitempty"`
+	Countdown      int    `json:"countdown,omitempty"`
+	Title          string `json:"title,omitempty"`
+	StartLabel     string `json:"start_label,omitempty"`
+	PrepareText    string `json:"prepare_text,omitempty"`
+	RecordingLabel string `json:"recording_label,omitempty"`
 }
 
 // MediaCaptureProp is one thing the person does in a step besides standing in
@@ -2091,6 +2111,23 @@ func (capture *MediaCaptureConfig) Validate() error {
 	}
 	if capture.Kind == MediaCaptureKindVideo && strings.TrimSpace(capture.StopLabel) == "" {
 		return fmt.Errorf("renderer.MediaCaptureConfig: stop label is required for a video")
+	}
+	if run := capture.Run; run != nil {
+		if capture.Kind != MediaCaptureKindVideo || len(capture.Steps) != 1 ||
+			run.ID == "" || run.Index < 0 || run.Index >= run.Total {
+			return fmt.Errorf("renderer.MediaCaptureConfig: invalid capture run")
+		}
+		step := capture.Steps[0]
+		for _, label := range []string{run.Label, run.DoneTitle, run.DoneText, run.FinishLabel,
+			capture.StartingLabel, capture.NextStepLabel, step.Title, step.StartLabel, step.RecordingLabel} {
+			if strings.TrimSpace(label) == "" {
+				return fmt.Errorf("renderer.MediaCaptureConfig: incomplete capture run copy")
+			}
+		}
+		if (step.Countdown > 0 || capture.TimerSeconds > 0) &&
+			(strings.TrimSpace(capture.PrepareLabel) == "" || strings.TrimSpace(step.PrepareText) == "") {
+			return fmt.Errorf("renderer.MediaCaptureConfig: a timed capture run needs preparation copy")
+		}
 	}
 	for index, step := range capture.Steps {
 		switch step.Frame {

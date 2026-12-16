@@ -590,6 +590,10 @@ func cloneMediaCapture(v *MediaCaptureConfig) *MediaCaptureConfig {
 		return nil
 	}
 	cp := *v
+	if v.Run != nil {
+		run := *v.Run
+		cp.Run = &run
+	}
 	if v.Steps != nil {
 		cp.Steps = make([]MediaCaptureStep, len(v.Steps))
 		for index, step := range v.Steps {
