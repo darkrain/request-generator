@@ -84,13 +84,13 @@ func TestTranslationResponseRefreshAndIsolation(t *testing.T) {
 		overrides["word"] = "caller mutation"
 		body, _ := g.translationResponse(locale.RU)
 		var decoded map[string]string
-		require.NoError(t, json.Unmarshal(body, &decoded))
+		require.NoError(t, json.Unmarshal(body.body, &decoded))
 		require.Equal(t, value, decoded["word"])
 		again, _ := g.translationResponse(locale.EN)
-		require.Equal(t, &english[0], &again[0], "unrelated language is retained")
+		require.Same(t, &english.body[0], &again.body[0], "unrelated language is retained")
 		g.SetTranslationOverrides(locale.RU, map[string]string{"word": value})
 		again, _ = g.translationResponse(locale.RU)
-		require.Equal(t, &body[0], &again[0], "identical refresh does not re-encode")
+		require.Same(t, &body.body[0], &again.body[0], "identical refresh does not re-encode")
 	}
 	g.SetTranslationOverrides(locale.RU, nil)
 	body, _ := g.translationResponse(locale.RU)
@@ -99,12 +99,12 @@ func TestTranslationResponseRefreshAndIsolation(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`{"word":"reloaded"}`), 0600))
 	require.NoError(t, g.LoadTranslationsFile(locale.RU, path))
 	body, _ = g.translationResponse(locale.RU)
-	require.JSONEq(t, `{"word":"reloaded"}`, string(body))
+	require.JSONEq(t, `{"word":"reloaded"}`, string(body.body))
 	for i := 0; i < 100; i++ {
 		_, ok = g.translationResponse(locale.Lang(fmt.Sprint(i)))
 		require.False(t, ok)
 	}
-	responses := g.translationResponses.Load().(map[locale.Lang][]byte)
+	responses := g.translationResponses.Load().(map[locale.Lang]translationSnapshot)
 	require.Len(t, responses, 2, "unknown languages cannot grow the response cache")
 }
 
@@ -127,4 +127,76 @@ func BenchmarkTranslationResponse(b *testing.B) {
 			_, _ = g.translationResponse(locale.RU)
 		}
 	})
+}
+
+// The browser keeps the dictionary: an unchanged one answers 304 without a
+// body, a changed one (an administrator's override) comes back in full.
+func TestTranslationsAreRevalidatedByETag(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	g := &Generator{translations: map[locale.Lang]map[string]string{locale.RU: {"a": "1"}}}
+	engine := gin.New()
+	engine.GET("/api/lang/:key", g.handleLangTranslations())
+	get := func(tag string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, "/api/lang/ru", nil)
+		if tag != "" {
+			request.Header.Set("If-None-Match", tag)
+		}
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		return recorder
+	}
+	first := get("")
+	tag := first.Header().Get("ETag")
+	require.Equal(t, http.StatusOK, first.Code)
+	require.NotEmpty(t, tag)
+	require.Equal(t, "private, no-cache", first.Header().Get("Cache-Control"))
+
+	again := get(tag)
+	require.Equal(t, http.StatusNotModified, again.Code)
+	require.Empty(t, again.Body.Bytes())
+	require.Equal(t, http.StatusNotModified, get("W/"+tag).Code, "a weak tag from a compressing proxy")
+
+	g.SetTranslationOverrides(locale.RU, map[string]string{"a": "2"})
+	changed := get(tag)
+	require.Equal(t, http.StatusOK, changed.Code)
+	require.NotEqual(t, tag, changed.Header().Get("ETag"))
+	require.JSONEq(t, `{"a":"2"}`, changed.Body.String())
+}
+
+func TestVersionedDictionaryCachesOnlyMatchingContent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	g := &Generator{translations: map[locale.Lang]map[string]string{locale.RU: {"word": "original"}}}
+	engine := gin.New()
+	engine.GET("/api/lang/:key", g.handleLangTranslations())
+	get := func(query string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/lang/ru?"+query, nil))
+		require.Equal(t, http.StatusOK, recorder.Code)
+		return recorder
+	}
+	version := func() string {
+		response := get("dictionary=version")
+		require.Equal(t, "private, no-store", response.Header().Get("Cache-Control"))
+		var result map[string]string
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+		require.Len(t, result, 1)
+		require.Regexp(t, "^[a-f0-9]{32}$", result["dictionary_version"])
+		return result["dictionary_version"]
+	}
+
+	first := version()
+	unchanged := get("v=" + first)
+	require.Equal(t, "private, max-age=31536000, immutable", unchanged.Header().Get("Cache-Control"))
+	require.JSONEq(t, `{"word":"original"}`, unchanged.Body.String())
+
+	g.SetTranslationOverrides(locale.RU, map[string]string{"word": "edited"})
+	stale := get("v=" + first)
+	require.Equal(t, "private, no-store", stale.Header().Get("Cache-Control"))
+	require.JSONEq(t, `{"word":"edited"}`, stale.Body.String())
+	second := version()
+	require.NotEqual(t, first, second)
+	require.Equal(t, `"`+second+`"`, stale.Header().Get("ETag"))
+	require.Equal(t, "private, max-age=31536000, immutable", get("v="+second).Header().Get("Cache-Control"))
+	g.SetTranslationOverrides(locale.RU, nil)
+	require.Equal(t, first, version())
 }

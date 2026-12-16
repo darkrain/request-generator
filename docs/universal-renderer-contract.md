@@ -2450,6 +2450,7 @@ Filters являются server-driven:
 - `list_page.filters.disclosure` (`{label, open}`) складывает все контролы фильтров под один заголовок (`label` — translation key), чтобы список с многими фильтрами открывался на записях; `open` — начать раскрытым;
 - `list_page.filters.groups[].visible_if` предлагает группу, только пока список запрошен о том, что она сужает: условие читает активные фильтры как `filters.<key>` (фильтры одного вида результата стоят в ряду, пока pill переключил список на этот вид);
 - `pill_rows[][].icon` помечает pill, который переключает список на свой вид результата, отделяя его от обычных вариантов рядом.
+- `list_page.filters.single_choice` делает все pills из `pill_rows` и `secondary_pill_rows` одним выбором: выбор pill снимает фильтры всех остальных pills (по их `key`), повторный выбор активного pill возвращает к pill без `key`, а pill без `key` активен, только пока не активен ни один другой pill. Без флага каждый pill ставит или снимает только свой `key`, и pills разных ключей сочетаются (AND). Флаг без pills generator отклоняет.
 
 Sort format: `field:asc` или `field:desc`.
 
@@ -2496,6 +2497,15 @@ server-side filter query. `count_field` ссылается на поле record,
 `list_page.summary` описывает заголовок и счётчики страницы. Это не часть
 `filters`: `summary.items` только связывает локализованную подпись с полем
 данных summary resource и не создаёт query parameter.
+
+An item may declare an optional `action` using the standard `Action` contract.
+The metric is then a keyboard accessible control; static metrics remain text.
+The renderer executes it through its usual action dispatcher, with the summary
+record as the binding context. The producer owns destinations, permissions and
+localized labels. Omitted `action` preserves existing behavior. The action is
+validated, localized and deep cloned together with the summary.
+
+Необязательное `summary.items[].action` использует стандартный контракт `Action`: плитка становится доступной с клавиатуры кнопкой и выполняет действие через общий обработчик с записью сводки в контексте. Подписи, адреса и права задаёт producer. Без `action` плитка остаётся текстом. Действие валидируется, локализуется и глубоко копируется вместе со сводкой.
 
 ```json
 {
@@ -3955,3 +3965,32 @@ must be positive and the rectangle must fit the source image (rounding tolerance
 retains the consumer's existing presentation. These optional fields preserve
 backward compatibility. Localization and cloning retain independent copies of
 all coordinate values, including nested sets. Invalid coordinates are rejected.
+
+### Explicit table column order / Явный порядок столбцов
+
+`card_schema.table_columns` is an optional ordered array of existing field IDs,
+for example `["name", "amount", "created_at"]`. It selects ordinary table cells
+independently of title, subtitle and badge bindings. Statistics are not appended
+as extra columns in this mode. Existing localized `heads` provide the labels;
+card presentation is unchanged. An omitted array preserves the existing layout.
+Empty, whitespace-padded and duplicate IDs are rejected. Clones own the array;
+field IDs are not localized. Older renderers ignore this optional property;
+a renderer with support is required to honor the explicit order.
+
+`card_schema.table_columns` задаёт необязательный упорядоченный список ID
+существующих полей, например `["name", "amount", "created_at"]`. Обычные ячейки
+таблицы идут в этом порядке независимо от заголовка и подписей карточки; отдельные
+статистические столбцы не добавляются. Локализованные названия берутся из `heads`.
+Карточки не меняются. Без списка сохраняется прежняя компоновка. Пустые ID,
+внешние пробелы и дубли запрещены; при клонировании список копируется, ID полей
+не переводятся. Для соблюдения порядка нужен рендерер с поддержкой этого поля.
+
+### Media capture sequence
+
+A video capture with exactly one step can set `run` to group separate video
+fields in the same form. Each member provides the same `id` and `total`, its
+zero-based `index` and a formatted `label`. The producer supplies
+`done_title`, `done_text` and `finish_label` for the completion screen.
+The step supplies `title`, `start_label`, `prepare_text` and
+`recording_label`. The capture supplies `prepare_label`, `starting_label`
+and `next_step_label`. The producer localizes all visible labels.

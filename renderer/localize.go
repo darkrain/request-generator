@@ -168,6 +168,7 @@ func (localizer textLocalizer) localizeListPage(page *ListPage) {
 		for i := range page.Summary.Items {
 			localizer.localizeTextField(&page.Summary.Items[i].Label, page.Summary.Items[i].LabelKey)
 			page.Summary.Items[i].LabelKey = ""
+			localizer.localizeRendererAction(page.Summary.Items[i].Action)
 		}
 		if page.Summary.Trend != nil {
 			trend := page.Summary.Trend
@@ -487,8 +488,13 @@ func (localizer textLocalizer) localizeMediaCapture(capture *MediaCaptureConfig)
 		return
 	}
 	localizer.localizeTextFields(&capture.OpenLabel, &capture.Title, &capture.Hint, &capture.ShootLabel, &capture.StopLabel, &capture.RetakeLabel, &capture.UseLabel, &capture.SwitchLabel, &capture.TimerLabel, &capture.CloseLabel, &capture.DeniedText, &capture.PhoneLabel, &capture.PhoneTitle, &capture.PhoneText, &capture.StepLabel, &capture.NextStepLabel, &capture.DoneTitle, &capture.DoneText, &capture.PermissionTitle, &capture.PermissionText, &capture.PermissionLabel, &capture.RetryLabel, &capture.SoundLabel)
+	localizer.localizeTextFields(&capture.StartingLabel, &capture.PrepareLabel)
+	if run := capture.Run; run != nil {
+		localizer.localizeTextFields(&run.Label, &run.DoneTitle, &run.DoneText, &run.FinishLabel)
+	}
 	for index := range capture.Steps {
-		localizer.localizeTextFields(&capture.Steps[index].Hint, &capture.Steps[index].Intro, &capture.Steps[index].ConfirmLabel)
+		step := &capture.Steps[index]
+		localizer.localizeTextFields(&step.Hint, &step.Intro, &step.ConfirmLabel, &step.Title, &step.StartLabel, &step.PrepareText, &step.RecordingLabel)
 	}
 }
 

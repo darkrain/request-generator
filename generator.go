@@ -43,7 +43,7 @@ type Generator struct {
 	ConstraintMessages   map[string]string
 	DefaultLocale        locale.Lang
 	translations         map[locale.Lang]map[string]string
-	translationResponses atomic.Value // immutable map[locale.Lang][]byte, guarded for publication by overridesMu
+	translationResponses atomic.Value // immutable map[locale.Lang]translationSnapshot, published under overridesMu
 	// translationOverrides are words the application replaces while it runs,
 	// read before the files; see SetTranslationOverrides.
 	translationOverrides atomic.Value

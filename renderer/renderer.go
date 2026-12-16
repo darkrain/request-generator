@@ -768,6 +768,9 @@ func validateFilterPills(scope string, filters *Filters) error {
 	if !filters.Presentation.Valid() {
 		return fmt.Errorf("renderer.Universal: %s filters have invalid presentation %q", scope, filters.Presentation)
 	}
+	if filters.SingleChoice && len(filters.PillRows) == 0 && len(filters.SecondaryPillRows) == 0 {
+		return fmt.Errorf("renderer.Universal: %s filters single choice requires pill rows", scope)
+	}
 	for _, row := range append(append([][]FilterPill{}, filters.PillRows...), filters.SecondaryPillRows...) {
 		for _, pill := range row {
 			if !pill.Presentation.Valid() {
@@ -1091,6 +1094,12 @@ type Filters struct {
 	// Disclosure folds every filter control under one heading, so a list whose
 	// filters are many opens on its records rather than on rows of controls.
 	Disclosure *FilterDisclosure `json:"disclosure,omitempty"`
+	// SingleChoice makes every pill of PillRows and SecondaryPillRows one
+	// choice: choosing a pill clears the filters of all other pills, choosing
+	// the active pill again returns to the pill with no key, and the pill with
+	// no key is active only while no other pill is. Without it each pill sets
+	// or clears only its own key and pills of different keys combine.
+	SingleChoice bool `json:"single_choice,omitempty"`
 }
 
 // FilterDisclosure names the heading the filters fold under and says
@@ -1386,6 +1395,9 @@ type SummaryItem struct {
 	DirectionField string `json:"direction_field,omitempty"`
 	Icon           string `json:"icon,omitempty"`
 	Tone           string `json:"tone,omitempty"`
+	// Action opens the records represented by this metric. It uses the same
+	// binding, authorization and execution path as every other page action.
+	Action *Action `json:"action,omitempty"`
 }
 
 // SummaryTrend binds already prepared series to the same record loaded by
@@ -1483,6 +1495,11 @@ func (summary *Summary) Validate() error {
 		if item.ValueField == "" {
 			return fmt.Errorf("renderer.Summary: item %q value field is required", item.ID)
 		}
+		if item.Action != nil {
+			if err := item.Action.Validate(); err != nil {
+				return fmt.Errorf("renderer.Summary: item %q action: %w", item.ID, err)
+			}
+		}
 	}
 	if summary.Trend != nil {
 		if len(summary.Trend.Series) == 0 {
@@ -1559,6 +1576,9 @@ const (
 )
 
 type CardSchema struct {
+	// TableColumns selects and orders ordinary table cells. Card bindings
+	// retain their meaning; omitted columns keep the existing table layout.
+	TableColumns     []string         `json:"table_columns,omitempty"`
 	Type             string           `json:"type,omitempty"`
 	Variant          CardVariant      `json:"variant,omitempty"`
 	Size             SizeToken        `json:"size,omitempty"`
@@ -1616,6 +1636,16 @@ type CardSegments struct {
 func (schema *CardSchema) Validate() error {
 	if schema == nil {
 		return nil
+	}
+	seenColumns := map[string]bool{}
+	for _, field := range schema.TableColumns {
+		if field == "" || strings.TrimSpace(field) != field {
+			return fmt.Errorf("renderer.CardSchema: table column field is required without surrounding whitespace")
+		}
+		if seenColumns[field] {
+			return fmt.Errorf("renderer.CardSchema: duplicate table column %q", field)
+		}
+		seenColumns[field] = true
 	}
 	switch schema.ActionLayout {
 	case "", CardActionLayoutInline, CardActionLayoutEdgeFill, CardActionLayoutMenu:
@@ -1889,6 +1919,10 @@ type MediaCaptureConfig struct {
 	// outline and the hint change as the recording runs, and a field that takes
 	// a file draws the same steps as a moving picture beside its drop zone.
 	Steps []MediaCaptureStep `json:"steps,omitempty"`
+	// Run groups individual video fields into a single capture sequence.
+	Run           *MediaCaptureRun `json:"run,omitempty"`
+	PrepareLabel  string           `json:"prepare_label,omitempty"`
+	StartingLabel string           `json:"starting_label,omitempty"`
 	// StepLabel names the step counter, e.g. "Step". NextStepLabel introduces
 	// the step that comes next, shown shortly before it starts, e.g. "Next".
 	StepLabel     string `json:"step_label,omitempty"`
@@ -1917,6 +1951,18 @@ type MediaCaptureConfig struct {
 	RetryLabel      string `json:"retry_label,omitempty"`
 }
 
+// MediaCaptureRun describes this field's position in a group of video fields.
+// Index starts at zero. ID identifies the group within the form.
+type MediaCaptureRun struct {
+	ID          string `json:"id"`
+	Index       int    `json:"index"`
+	Total       int    `json:"total"`
+	Label       string `json:"label"`
+	DoneTitle   string `json:"done_title"`
+	DoneText    string `json:"done_text"`
+	FinishLabel string `json:"finish_label"`
+}
+
 // MediaCaptureStep is one thing a recording has to show, for so many seconds.
 type MediaCaptureStep struct {
 	Frame MediaCaptureFrame `json:"frame,omitempty"`
@@ -1933,7 +1979,11 @@ type MediaCaptureStep struct {
 	// Countdown is the count before the step is recorded, the time to take
 	// one's place; the recording stays paused through it. Zero counts
 	// nothing, except before the first step, which counts TimerSeconds.
-	Countdown int `json:"countdown,omitempty"`
+	Countdown      int    `json:"countdown,omitempty"`
+	Title          string `json:"title,omitempty"`
+	StartLabel     string `json:"start_label,omitempty"`
+	PrepareText    string `json:"prepare_text,omitempty"`
+	RecordingLabel string `json:"recording_label,omitempty"`
 }
 
 // MediaCaptureProp is one thing the person does in a step besides standing in
@@ -2061,6 +2111,23 @@ func (capture *MediaCaptureConfig) Validate() error {
 	}
 	if capture.Kind == MediaCaptureKindVideo && strings.TrimSpace(capture.StopLabel) == "" {
 		return fmt.Errorf("renderer.MediaCaptureConfig: stop label is required for a video")
+	}
+	if run := capture.Run; run != nil {
+		if capture.Kind != MediaCaptureKindVideo || len(capture.Steps) != 1 ||
+			run.ID == "" || run.Index < 0 || run.Index >= run.Total {
+			return fmt.Errorf("renderer.MediaCaptureConfig: invalid capture run")
+		}
+		step := capture.Steps[0]
+		for _, label := range []string{run.Label, run.DoneTitle, run.DoneText, run.FinishLabel,
+			capture.StartingLabel, capture.NextStepLabel, step.Title, step.StartLabel, step.RecordingLabel} {
+			if strings.TrimSpace(label) == "" {
+				return fmt.Errorf("renderer.MediaCaptureConfig: incomplete capture run copy")
+			}
+		}
+		if (step.Countdown > 0 || capture.TimerSeconds > 0) &&
+			(strings.TrimSpace(capture.PrepareLabel) == "" || strings.TrimSpace(step.PrepareText) == "") {
+			return fmt.Errorf("renderer.MediaCaptureConfig: a timed capture run needs preparation copy")
+		}
 	}
 	for index, step := range capture.Steps {
 		switch step.Frame {
