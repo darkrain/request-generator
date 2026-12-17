@@ -133,6 +133,8 @@ func (value AtomicValue) Interface() interface{} {
 type AtomicField struct {
 	Name  string      `json:"name"`
 	Value AtomicValue `json:"value"`
+	// Internal fields remain available to server-side selectors and publishers.
+	Internal bool `json:"-"`
 }
 
 // AtomicInput contains normalized and validated add fields.
@@ -336,7 +338,9 @@ func (record AtomicRecord) MarshalJSON() ([]byte, error) {
 		"primary_key": record.PrimaryKey,
 	}
 	for _, field := range record.Fields {
-		result[field.Name] = atomicResponseValue(field.Value)
+		if !field.Internal {
+			result[field.Name] = atomicResponseValue(field.Value)
+		}
 	}
 	return json.Marshal(result)
 }

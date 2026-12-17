@@ -198,7 +198,7 @@ type realtimeConnection struct {
 	conn   *websocket.Conn
 	write  sync.Mutex
 	send   chan RealtimeEvent
-	topics map[string]struct{}
+	topics map[string]struct{} // immutable after registration with the hub
 	userID int64
 	role   string
 }
@@ -206,7 +206,7 @@ type realtimeConnection struct {
 type sseConnection struct {
 	hub    *realtimeHub
 	send   chan RealtimeEvent
-	topics map[string]struct{}
+	topics map[string]struct{} // immutable after registration with the hub
 	userID int64
 	role   string
 }
@@ -322,6 +322,7 @@ func (generator *Generator) initRealtime() {
 	sseGroup := generator.group.Group(ssePath)
 	if generator.AuthMiddleware != nil {
 		sseGroup.Use(func(c *gin.Context) {
+			c.Set(realtimeSSEContextKey, true)
 			if token := c.Query("token"); token != "" && c.GetHeader("Authorization") == "" {
 				c.Request.Header.Set("Authorization", "Bearer "+token)
 			}
@@ -329,6 +330,13 @@ func (generator *Generator) initRealtime() {
 		})
 	}
 	sseGroup.GET("", generator.handleRealtimeSSE())
+}
+
+const realtimeSSEContextKey = "request-generator.realtime.sse"
+
+// IsRealtimeSSE reports whether the router selected its authenticated SSE endpoint.
+func IsRealtimeSSE(c *gin.Context) bool {
+	return c.GetBool(realtimeSSEContextKey)
 }
 
 // realtimeBearerSubprotocol lets a browser authorize a WebSocket without
@@ -545,7 +553,6 @@ func (c *realtimeConnection) handleSubscribe(msg realtimeClientMessage) {
 	accepted := []string{}
 	for _, topic := range msg.Topics {
 		if c.canSubscribe(topic) {
-			c.topics[topic] = struct{}{}
 			accepted = append(accepted, topic)
 		}
 	}
@@ -553,12 +560,7 @@ func (c *realtimeConnection) handleSubscribe(msg realtimeClientMessage) {
 }
 
 func (c *realtimeConnection) handleUnsubscribe(msg realtimeClientMessage) {
-	for _, topic := range msg.Topics {
-		if topic == realtimeUserTopic(c.userID) || topic == realtimeRoleTopic(c.role) || topic == realtimeRoleTopic(string(actions.RoleAll)) {
-			continue
-		}
-		delete(c.topics, topic)
-	}
+	// The authenticated audiences are fixed for the lifetime of the connection.
 	_ = c.writeJSON(gin.H{"type": "unsubscribed", "request_id": msg.RequestID})
 }
 
